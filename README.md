@@ -24,17 +24,42 @@ There is no login, so anyone who has the link can view, upload and delete data. 
 
 **Trying it without setup:** open `index.html?demo=1`. This loads six weeks of sample data, which stays only in your browser.
 
-## Hours by person, stage and task type
+## Hours screen
 
-The **Hours** screen shows each person's hours in a table, with task types (or stages) as columns. Expand a person to see the breakdown by the other one. It uses the same filters as the other screens, including the **This week** and **Last week** date ranges. Weeks start on the day set in Settings.
+The **Hours** screen shows each person's hours in a table. Switch between **By client** and **By stage** columns, and expand a person to see their hours by stage, task type, project or client. Click any number to open its detail: every task and entry behind it, with task name, ticket, stage, task type, client, project, hours and billable, which you can export to CSV.
 
-Stage is read from a *Stage* or *Phase* column when you upload. A database created before Stage was added needs this line run once in the SQL Editor (it's also in `schema.sql`):
+It uses the same filters as the other screens: date range (including **This week** and **Last week**), team, client, project, person, stage, department, band and task type.
+
+### Stage, Department and Band columns
+
+These are read from the uploaded file. *Stage* or *Phase* go to Stage, *Department* or *Dept* to Department, and *Band* or *Grade* to Band. A database created before these columns were added needs these lines run once in the SQL Editor (they're also in `schema.sql`):
 
 ```sql
 alter table public.tt_entries add column if not exists stage text;
+alter table public.tt_entries add column if not exists department text;
+alter table public.tt_entries add column if not exists band text;
 ```
 
-Rows uploaded before that show as "No stage". Stage is not part of the duplicate fingerprint, so re-uploading an old file won't add its rows again just to fill in the stage.
+Rows uploaded before that show as "No stage", "No department" and "No band". These columns are not part of the duplicate fingerprint, so re-uploading an old file won't add its rows again just to fill them in.
+
+### AI insights
+
+The Insights card always shows a few calculated points. **Generate AI insights** sends a summary of the current filters to Claude: totals per person, client, stage, task type, department, band and week, plus the 30 largest tasks. No individual entries are sent. Claude replies with risks, trends and recommendations.
+
+This runs in a Supabase Edge Function (`supabase/functions/tt-insights`), so the Anthropic API key stays on the server. One-time setup with the [Supabase CLI](https://supabase.com/docs/guides/cli):
+
+1. Run `supabase/schema.sql` again. It adds the `tt_ai_usage` table used to cap calls.
+2. Run these commands from this folder:
+   ```
+   supabase login
+   supabase link --project-ref <your project ref>
+   supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+   supabase functions deploy tt-insights --no-verify-jwt
+   ```
+   `--no-verify-jwt` is needed because the app uses a publishable key, not a signed-in user.
+3. Optionally, change the daily cap with `supabase secrets set AI_DAILY_LIMIT=100`. The default is 100 calls per 24 hours across all users.
+
+Anyone who has the app link can press the button, and each call is billed to your Anthropic account (usually a few cents). The daily cap limits the total.
 
 ## How duplicate uploads are handled
 

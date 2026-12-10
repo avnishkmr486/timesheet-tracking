@@ -21,7 +21,9 @@
     };
     const teamClients = { Platform: ['Northwind Foods', 'Bluebay Cafes'], Analytics: ['Summit Retail'], QA: ['Northwind Foods', 'Harbor Hotels', 'Bluebay Cafes'], Mobile: ['Harbor Hotels'] };
     const types = ['Development', 'Testing', 'Code Review', 'Meeting', 'Support'];
-    const rows = [['Employee Name', 'Emp ID', 'Team', 'Date', 'Client', 'Project', 'Task Type', 'Stage', 'Description', 'Hours', 'Billable']];
+    const rows = [['Employee Name', 'Emp ID', 'Team', 'Date', 'Client', 'Project', 'Task Type', 'Stage', 'Description', 'Hours', 'Billable', 'Department', 'Band']];
+    const DEPT = { Platform: 'Engineering', Mobile: 'Engineering', Analytics: 'Data & Analytics', QA: 'Quality Assurance' };
+    const bandOf = id => ['B2', 'B3', 'B1', 'B4', 'B3', 'B2'][Number(id.slice(1)) % 6];
     // Stage comes from the project and the work itself (deterministic, so the random sequence and seeded issues stay the same)
     const STAGES = ['Requirements', 'Design', 'Development', 'Testing', 'Deployment'];
     const stageOf = (project, desc, type) => {
@@ -36,7 +38,7 @@
     const add = (p, date, client, project, desc, hours, type) => {
       const [y, m, d] = date.split('-');
       const tt = type || pick(types);
-      rows.push([p[0], p[1], p[2], `${d}/${m}/${y}`, client, project, tt, stageOf(project, desc, tt), desc, hours, client === 'Internal' ? 'No' : 'Yes']);
+      rows.push([p[0], p[1], p[2], `${d}/${m}/${y}`, client, project, tt, stageOf(project, desc, tt), desc, hours, client === 'Internal' ? 'No' : 'Yes', DEPT[p[2]], bandOf(p[1])]);
     };
     const start = C.weekStart(C.addDays(endDate, -(weeks * 7 - 1)), 1);
     for (let d = start; d <= endDate; d = C.addDays(d, 1)) {

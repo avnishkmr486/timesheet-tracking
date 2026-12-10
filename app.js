@@ -18,14 +18,29 @@
     client: { label: 'Client', plural: 'Clients', of: e => e.client || 'No client', list: a => a.clients },
     project: { label: 'Project', plural: 'Projects', of: e => e.project || 'No project', list: a => a.projects },
   };
+  // Filters in the top bar. The last four (XKEYS) come from optional columns.
+  const FDIM = {
+    team: { label: 'Team', all: 'All teams', of: LENS.team.of },
+    client: { label: 'Client', all: 'All clients', of: LENS.client.of },
+    project: { label: 'Project', all: 'All projects', of: LENS.project.of },
+    employee: { label: 'Person', all: 'All people', of: e => e.employee },
+    stage: { label: 'Stage', all: 'All stages', of: e => e.stage || 'No stage' },
+    department: { label: 'Department', all: 'All departments', of: e => e.department || 'No department' },
+    band: { label: 'Band', all: 'All bands', of: e => e.band || 'No band' },
+    task_type: { label: 'Task type', all: 'All task types', of: e => e.task_type || 'No task type' },
+  };
+  const FKEYS = Object.keys(FDIM);
+  const XKEYS = ['stage', 'department', 'band', 'task_type'];
+  const emptyFilters = () => Object.assign({ preset: 'all', from: '', to: '' }, Object.fromEntries(FKEYS.map(k => [k, ''])));
 
   const S = {
     store: null, user: null, demo: false,
     entries: [], byId: new Map(), uploads: [], settings: C.defaultSettings(), settingsVer: 0, reviews: {},
     route: 'dashboard',
-    f: Object.assign({ preset: 'all', from: '', to: '', team: '', client: '', project: '', employee: '' }, lsGet('tt_filters', {})),
+    f: Object.assign(emptyFilters(), lsGet('tt_filters', {})),
     an: { lens: 'employee', sev: '', rule: '', status: 'open', sort: 'score', dir: -1, shown: 40, expanded: new Set(), note: null },
-    hv: { cols: lsGet('tt_hv_cols', 'task_type'), sort: 'hours', dir: -1, open: new Set() },
+    hv: { cols: lsGet('tt_hv_cols', 'client'), rows: lsGet('tt_hv_rows', ''), sort: 'hours', dir: -1, open: new Set() },
+    ai: {},
     ex: { q: '', flagged: false, rule: '', sort: 'work_date', dir: -1, page: 1, size: 50 },
     up: null, draft: null, drill: [], charts: {}, cache: {},
   };
@@ -41,6 +56,7 @@
     x: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     back: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg>',
     bars: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16"/><rect x="5" y="11" width="3.5" height="6" rx="1"/><rect x="10.25" y="6" width="3.5" height="11" rx="1"/><rect x="15.5" y="9" width="3.5" height="8" rx="1"/></svg>',
+    spark: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
     chev: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>',
     file: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
   };
@@ -99,12 +115,19 @@
   }
   function matchEntry(e, skip) {
     const f = S.f;
-    return (skip === 'team' || !f.team || LENS.team.of(e) === f.team) && (skip === 'client' || !f.client || LENS.client.of(e) === f.client)
-      && (skip === 'project' || !f.project || LENS.project.of(e) === f.project) && (skip === 'employee' || !f.employee || e.employee === f.employee);
+    return FKEYS.every(k => skip === k || !f[k] || FDIM[k].of(e) === f[k]);
+  }
+  // Stage / department / band / task type filters for anomalies: keep an anomaly when one of its entries matches,
+  // or (for anomalies without entries, such as missing days) when that person has matching entries in range.
+  function anomExtra(a) {
+    const ok = e => XKEYS.every(k => !S.f[k] || FDIM[k].of(e) === S.f[k]);
+    if (a.entryIds.length) return a.entryIds.some(id => { const e = S.byId.get(id); return e && ok(e); });
+    return S.rangeEntries.some(e => a.employees.includes(e.employee) && ok(e));
   }
   function matchAnom(a) {
     const f = S.f;
-    return (!f.team || a.teams.includes(f.team)) && (!f.client || a.clients.includes(f.client)) && (!f.project || a.projects.includes(f.project)) && (!f.employee || a.employees.includes(f.employee));
+    return (!f.team || a.teams.includes(f.team)) && (!f.client || a.clients.includes(f.client)) && (!f.project || a.projects.includes(f.project)) && (!f.employee || a.employees.includes(f.employee))
+      && (!XKEYS.some(k => f[k]) || anomExtra(a));
   }
   const live = list => list.filter(a => a.status !== 'dismissed');
 
@@ -247,19 +270,16 @@
   function filterBar() {
     const f = S.f;
     const opts = (dim) => {
-      const vals = C.uniq(S.rangeEntries.filter(e => matchEntry(e, dim)).map(e => dim === 'employee' ? e.employee : LENS[dim].of(e))).sort((a, b) => a.localeCompare(b));
+      const vals = C.uniq(S.rangeEntries.filter(e => matchEntry(e, dim)).map(FDIM[dim].of)).sort((a, b) => a.localeCompare(b));
       if (f[dim] && !vals.includes(f[dim])) vals.unshift(f[dim]);
       return vals.map(v => `<option ${v === f[dim] ? 'selected' : ''}>${esc(v)}</option>`).join('');
     };
     const presets = [['all', 'All dates'], ['week', 'This week'], ['lastweek', 'Last week'], ['latest4', 'Latest 4 weeks of data'], ['4w', 'Last 4 weeks'], ['month', 'This month'], ['lastmonth', 'Last month'], ['3m', 'Last 3 months'], ['year', 'This year'], ['custom', 'Custom range']];
-    const active = ['team', 'client', 'project', 'employee'].some(k => f[k]) || f.preset !== 'all';
+    const active = FKEYS.some(k => f[k]) || f.preset !== 'all';
     return `<div class="filters">
       <select data-f="preset" aria-label="Date range">${presets.map(([v, l]) => `<option value="${v}" ${f.preset === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${f.preset === 'custom' ? `<input type="date" data-f="from" value="${esc(f.from)}" aria-label="From"><input type="date" data-f="to" value="${esc(f.to)}" aria-label="To">` : ''}
-      <select data-f="team" aria-label="Team"><option value="">All teams</option>${opts('team')}</select>
-      <select data-f="client" aria-label="Client"><option value="">All clients</option>${opts('client')}</select>
-      <select data-f="project" aria-label="Project"><option value="">All projects</option>${opts('project')}</select>
-      <select data-f="employee" aria-label="Person"><option value="">All people</option>${opts('employee')}</select>
+      ${FKEYS.map(k => `<select data-f="${k}" aria-label="${FDIM[k].label}" class="${f[k] ? 'on' : ''}"><option value="">${FDIM[k].all}</option>${opts(k)}</select>`).join('')}
       ${active ? '<button class="btn ghost sm" data-act="clear-filters">Clear</button>' : ''}
     </div>`;
   }
@@ -475,6 +495,7 @@
   function renderDrawer() {
     const d = S.drill[S.drill.length - 1]; if (!d) return closeDrill();
     destroyCharts('dr-');
+    if (d.kind === 'cell') return renderCellDrawer(d);
     const L = LENS[d.lens];
     const ents = S.fEntries.filter(e => L.of(e) === d.val);
     const anoms = S.fAnoms.filter(a => L.list(a).includes(d.val));
@@ -546,7 +567,7 @@
     let list = S.fEntries;
     if (x.flagged) list = list.filter(e => S.flagMap.has(e.id));
     if (x.rule) list = list.filter(e => (S.flagMap.get(e.id) || []).some(a => a.rule === x.rule));
-    if (q) list = list.filter(e => C.normText([e.employee, e.emp_id, e.team, e.client, e.project, e.task_type, e.stage, e.task_id, e.description].join(' ')).includes(q));
+    if (q) list = list.filter(e => C.normText([e.employee, e.emp_id, e.team, e.department, e.band, e.client, e.project, e.task_type, e.stage, e.task_id, e.description].join(' ')).includes(q));
     const k = x.sort;
     return list.slice().sort((a, b) => {
       let va = k === 'flags' ? (S.flagMap.get(a.id) || []).length : a[k], vb = k === 'flags' ? (S.flagMap.get(b.id) || []).length : b[k];
@@ -584,18 +605,30 @@
   }
   function exportCsv() {
     const rows = exRows();
-    const head = ['Date', 'Employee', 'Emp ID', 'Team', 'Client', 'Project', 'Task Type', 'Stage', 'Task ID', 'Description', 'Hours', 'Billable', 'Anomalies'];
+    const head = ['Date', 'Employee', 'Emp ID', 'Team', 'Department', 'Band', 'Client', 'Project', 'Task Type', 'Stage', 'Task ID', 'Description', 'Hours', 'Billable', 'Anomalies'];
     const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const lines = [head.join(',')].concat(rows.map(e => [e.work_date, e.employee, e.emp_id, e.team, e.client, e.project, e.task_type, e.stage, e.task_id, e.description, e.hours, e.billable == null ? '' : e.billable ? 'Yes' : 'No', C.uniq((S.flagMap.get(e.id) || []).map(a => RULE[a.rule].name)).join('; ')].map(q).join(',')));
+    const lines = [head.join(',')].concat(rows.map(e => [e.work_date, e.employee, e.emp_id, e.team, e.department, e.band, e.client, e.project, e.task_type, e.stage, e.task_id, e.description, e.hours, e.billable == null ? '' : e.billable ? 'Yes' : 'No', C.uniq((S.flagMap.get(e.id) || []).map(a => RULE[a.rule].name)).join('; ')].map(q).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `timesheets-${localToday()}.csv`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
-  /* ---------------- Hours by person, stage and task type ---------------- */
-  const HV_DIM = { task_type: { label: 'Task type', none: 'No task type', of: e => e.task_type || 'No task type' }, stage: { label: 'Stage', none: 'No stage', of: e => e.stage || 'No stage' } };
+  /* ---------------- Hours by person (by client / by stage) ---------------- */
+  const HV_DIM = {
+    client: { label: 'Client', none: 'No client', of: e => e.client || 'No client' },
+    stage: { label: 'Stage', none: 'No stage', of: e => e.stage || 'No stage' },
+    task_type: { label: 'Task type', none: 'No task type', of: e => e.task_type || 'No task type' },
+    project: { label: 'Project', none: 'No project', of: e => e.project || 'No project' },
+  };
+  const HV_COLS = ['client', 'stage'];
+  function hvDims() {
+    const colKey = HV_COLS.includes(S.hv.cols) ? S.hv.cols : 'client';
+    let rowKey = S.hv.rows;
+    if (!HV_DIM[rowKey] || rowKey === colKey) rowKey = colKey === 'client' ? 'stage' : 'task_type';
+    return { colKey, rowKey, colDim: HV_DIM[colKey], rowDim: HV_DIM[rowKey] };
+  }
   function hvData() {
-    const colDim = HV_DIM[S.hv.cols] || HV_DIM.task_type, rowDim = HV_DIM[colDim === HV_DIM.stage ? 'task_type' : 'stage'];
+    const { colKey, rowKey, colDim, rowDim } = hvDims();
     const people = new Map(); const colTot = new Map(); let total = 0;
     S.fEntries.forEach(e => {
       const c = colDim.of(e), r = rowDim.of(e), h = e.hours;
@@ -612,23 +645,23 @@
     const val = p => (sort === 'hours' ? p.total : p.cells.get(sort) || 0);
     const rows = Array.from(people.values()).sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name) : val(a) - val(b)) * dir || a.name.localeCompare(b.name));
     let max = 0; rows.forEach(p => p.cells.forEach(v => { if (v > max) max = v; }));
-    return { colDim, rowDim, cols, colTot, rows, total, max };
+    return { colKey, rowKey, colDim, rowDim, cols, colTot, rows, total, max };
   }
   function pageHours() {
     const d = hvData(); const hv = S.hv;
-    const dbMissing = S.store && S.store.hasStage === false;
-    const noStage = !S.fEntries.some(e => e.stage);
-    const note = dbMissing
-      ? `<div class="banner"><span><b>Stage is not in the database yet.</b> In Supabase, open <b>SQL Editor</b> and run <code>alter table public.tt_entries add column if not exists stage text;</code> then reload. Files uploaded after that keep their Stage column.</span></div>`
-      : noStage ? `<div class="banner"><span><b>No stage data for these filters.</b> Stage is read from a <i>Stage</i> or <i>Phase</i> column when you upload a timesheet. Rows uploaded before Stage was added show as “No stage”.</span></div>` : '';
+    const miss = S.store && S.store.missing ? Array.from(S.store.missing) : [];
+    const note = miss.length
+      ? `<div class="banner"><span><b>${esc(miss.map(c => c[0].toUpperCase() + c.slice(1)).join(', '))} ${miss.length > 1 ? 'are' : 'is'} not in the database yet.</b> In Supabase, open <b>SQL Editor</b>, run the lines below, then reload. Files uploaded after that keep these columns.
+          <code class="sql">${miss.map(c => `alter table public.tt_entries add column if not exists ${c} text;`).join('<br>')}</code></span></div>`
+      : !S.fEntries.some(e => e.stage) ? `<div class="banner"><span><b>No stage data for these filters.</b> Stage is read from a <i>Stage</i> or <i>Phase</i> column when you upload a timesheet. Rows uploaded before Stage was added show as “No stage”.</span></div>` : '';
     const dates = S.fEntries.map(e => e.work_date).sort();
     const from = S.range.from || dates[0], to = S.range.to || dates[dates.length - 1];
     const span = from ? `${C.fmtD(from)} – ${C.fmtD(to)}` : '';
-    return `${note}<div class="card">
-      <div class="card-h"><h2>Hours by person</h2><span class="sub">${esc(span)} · ${fmtH(d.total)} hours · ${fmtN(d.rows.length)} people</span>
+    return `${note}${insightsCard()}<div class="card">
+      <div class="card-h"><h2>Hours by person</h2><span class="sub">${esc(span)} · ${fmtH(d.total)} hours · ${fmtN(d.rows.length)} people · click a number for details</span>
         <div class="right toolbar">
-          <span class="small muted">Columns</span>
-          <div class="seg">${Object.entries(HV_DIM).map(([k, v]) => `<button data-act="hv-cols" data-key="${k}" class="${d.colDim === v ? 'on' : ''}">${v.label}</button>`).join('')}</div>
+          <div class="seg">${HV_COLS.map(k => `<button data-act="hv-cols" data-key="${k}" class="${d.colKey === k ? 'on' : ''}">By ${HV_DIM[k].label.toLowerCase()}</button>`).join('')}</div>
+          <label class="small muted" style="display:inline-flex;gap:6px;align-items:center">Expand by <select data-hv="rows" aria-label="Expand rows by">${Object.keys(HV_DIM).filter(k => k !== d.colKey).map(k => `<option value="${k}" ${d.rowKey === k ? 'selected' : ''}>${HV_DIM[k].label}</option>`).join('')}</select></label>
           <button class="btn sm" data-act="hv-all">${d.rows.length && d.rows.every(p => hv.open.has(p.name)) ? 'Collapse all' : 'Expand all'}</button>
           <button class="btn sm" data-act="hv-export">Export CSV</button>
         </div></div>
@@ -638,37 +671,228 @@
     if (!d.rows.length) return '<div class="empty" style="padding:24px">No entries match these filters.</div>';
     const hv = S.hv;
     const th = (k, l, cls) => `<th class="sortable ${cls || ''}" data-act="hv-sort" data-key="${esc(k)}">${esc(l)}${hv.sort === k ? `<span class="arrow"> ${hv.dir < 0 ? '↓' : '↑'}</span>` : ''}</th>`;
-    const cell = (v, strong) => {
+    const at = (emp, col, row) => `data-act="hv-cell"${emp != null ? ` data-emp="${esc(emp)}"` : ''}${col != null ? ` data-col="${esc(col)}"` : ''}${row != null ? ` data-row="${esc(row)}"` : ''}`;
+    const cell = (v, strong, emp, col, row) => {
       if (!v) return '<td class="r num faint">·</td>';
       const a = Math.round(4 + Math.min(1, v / (d.max || 1)) * 30);
-      return `<td class="r num hv-c${strong ? ' b' : ''}" style="background:color-mix(in srgb, var(--accent) ${a}%, transparent)">${fmtH(v)}</td>`;
+      return `<td class="r num hv-c${strong ? ' b' : ''}" ${at(emp, col, row)} title="See entries" style="background:color-mix(in srgb, var(--accent) ${a}%, transparent)">${fmtH(v)}</td>`;
     };
     const body = d.rows.map(p => {
       const open = hv.open.has(p.name);
       const subs = Array.from(p.subs.values()).sort((a, b) => (a.name === d.rowDim.none) - (b.name === d.rowDim.none) || b.total - a.total);
       return `<tr class="hv-p${open ? ' open' : ''}"><td><button class="hv-tg" data-act="hv-toggle" data-key="${esc(p.name)}" aria-expanded="${open}" title="Show ${esc(d.rowDim.label.toLowerCase())} breakdown">${I.chev}</button>${drillLink('employee', p.name)}${p.team ? `<span class="faint small"> · ${esc(p.team)}</span>` : ''}</td>
-        ${d.cols.map(c => cell(p.cells.get(c), true)).join('')}<td class="r num b">${fmtH(p.total)}</td></tr>`
-        + (open ? subs.map(s => `<tr class="hv-s"><td><span class="hv-ind">${esc(s.name)}</span></td>${d.cols.map(c => cell(s.cells.get(c))).join('')}<td class="r num">${fmtH(s.total)}</td></tr>`).join('') : '');
+        ${d.cols.map(c => cell(p.cells.get(c), true, p.name, c)).join('')}<td class="r num b hv-c" ${at(p.name)} title="See entries">${fmtH(p.total)}</td></tr>`
+        + (open ? subs.map(s => `<tr class="hv-s"><td><span class="hv-ind">${esc(s.name)}</span></td>${d.cols.map(c => cell(s.cells.get(c), false, p.name, c, s.name)).join('')}<td class="r num hv-c" ${at(p.name, null, s.name)} title="See entries">${fmtH(s.total)}</td></tr>`).join('') : '');
     }).join('');
     return `<div class="table-wrap hv"><table><thead><tr>${th('name', 'Person')}${d.cols.map(c => th(c, c, 'r')).join('')}${th('hours', 'Total', 'r')}</tr></thead>
       <tbody>${body}</tbody>
-      <tfoot><tr><td class="b">Total</td>${d.cols.map(c => `<td class="r num b">${fmtH(d.colTot.get(c))}</td>`).join('')}<td class="r num b">${fmtH(d.total)}</td></tr></tfoot></table></div>
+      <tfoot><tr><td class="b">Total</td>${d.cols.map(c => `<td class="r num b hv-c" ${at(null, c)} title="See entries">${fmtH(d.colTot.get(c))}</td>`).join('')}<td class="r num b hv-c" ${at()} title="See entries">${fmtH(d.total)}</td></tr></tfoot></table></div>
       <div class="pager"><span>Columns: ${esc(d.colDim.label.toLowerCase())} · expand a person to see hours by ${esc(d.rowDim.label.toLowerCase())}</span></div>`;
+  }
+  const csvCell = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  function downloadCsv(name, rows) {
+    const blob = new Blob(['﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
   function hvExport() {
     const d = hvData();
-    const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     const r2 = v => (v ? Math.round(v * 100) / 100 : 0);
-    const line = arr => arr.map(q).join(',');
-    const lines = [line(['Person', 'Team', d.rowDim.label].concat(d.cols, ['Total']))];
+    const rows = [['Person', 'Team', d.rowDim.label].concat(d.cols, ['Total'])];
     d.rows.forEach(p => {
-      lines.push(line([p.name, p.team, 'All'].concat(d.cols.map(c => r2(p.cells.get(c))), [r2(p.total)])));
-      Array.from(p.subs.values()).sort((a, b) => b.total - a.total).forEach(s => lines.push(line([p.name, p.team, s.name].concat(d.cols.map(c => r2(s.cells.get(c))), [r2(s.total)]))));
+      rows.push([p.name, p.team, 'All'].concat(d.cols.map(c => r2(p.cells.get(c))), [r2(p.total)]));
+      Array.from(p.subs.values()).sort((a, b) => b.total - a.total).forEach(s => rows.push([p.name, p.team, s.name].concat(d.cols.map(c => r2(s.cells.get(c))), [r2(s.total)])));
     });
-    lines.push(line(['Total', '', ''].concat(d.cols.map(c => r2(d.colTot.get(c))), [r2(d.total)])));
-    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `hours-by-person-${localToday()}.csv`; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    rows.push(['Total', '', ''].concat(d.cols.map(c => r2(d.colTot.get(c))), [r2(d.total)]));
+    downloadCsv(`hours-by-${d.colKey}-${localToday()}.csv`, rows);
+  }
+
+  /* ---- drill-through: every entry behind a number in the Hours table ---- */
+  function openCell(sel) {
+    const { colKey, rowKey } = hvDims();
+    const val = [sel.emp || 'Everyone', sel.col, sel.row].filter(Boolean).join(' · ');
+    S.drill.push({ kind: 'cell', emp: sel.emp, col: sel.col, row: sel.row, colKey, rowKey, val, tab: 'tasks' });
+    renderDrawer();
+  }
+  function cellEntries(d) {
+    return S.fEntries.filter(e => (d.emp == null || e.employee === d.emp) && (d.col == null || HV_DIM[d.colKey].of(e) === d.col) && (d.row == null || HV_DIM[d.rowKey].of(e) === d.row))
+      .sort((a, b) => b.work_date.localeCompare(a.work_date) || a.employee.localeCompare(b.employee) || b.hours - a.hours);
+  }
+  function renderCellDrawer(d) {
+    const ents = cellEntries(d);
+    const hours = ents.reduce((t, e) => t + e.hours, 0);
+    const bill = ents.filter(e => e.billable).reduce((t, e) => t + e.hours, 0);
+    const people = new Set(ents.map(e => e.employee));
+    const days = new Set(ents.map(e => e.employee + '|' + e.work_date)).size;
+    const tasks = new Map();
+    ents.forEach(e => {
+      const k = [e.description, e.task_id, e.stage, e.task_type, e.client, e.project].join('|');
+      if (!tasks.has(k)) tasks.set(k, { e, hours: 0, n: 0, first: e.work_date, last: e.work_date, people: new Set() });
+      const t = tasks.get(k); t.hours += e.hours; t.n++; t.people.add(e.employee);
+      if (e.work_date < t.first) t.first = e.work_date; if (e.work_date > t.last) t.last = e.work_date;
+    });
+    const taskList = Array.from(tasks.values()).sort((a, b) => b.hours - a.hours);
+    const showPerson = d.emp == null;
+    const dash = '<span class="faint">—</span>';
+    const crumbs = [[HV_DIM[d.colKey].label, d.col], [HV_DIM[d.rowKey].label, d.row]].filter(x => x[1] != null);
+    const first = ents.find(e => e.employee === d.emp);
+    const who = first ? [first.team, first.department, first.band, first.emp_id].filter(Boolean).join(' · ') : '';
+    const lim = d.limit || 200;
+    const taskTable = `<table><thead><tr><th>Task</th><th>Stage</th><th>Task type</th><th>Client · Project</th>${showPerson ? '<th class="r">People</th>' : ''}<th>Dates</th><th class="r">Entries</th><th class="r">Hours</th></tr></thead><tbody>
+      ${taskList.slice(0, lim).map(t => `<tr><td><div class="desc">${esc(t.e.description || '—')}</div>${t.e.task_id ? `<div class="faint small">${esc(t.e.task_id)}</div>` : ''}</td>
+        <td class="small">${t.e.stage ? esc(t.e.stage) : dash}</td><td class="small">${t.e.task_type ? esc(t.e.task_type) : dash}</td>
+        <td class="small">${esc(t.e.client || '—')}<div class="faint">${esc(t.e.project || '')}</div></td>
+        ${showPerson ? `<td class="r num" title="${esc(Array.from(t.people).join(', '))}">${t.people.size}</td>` : ''}
+        <td class="small num" style="white-space:nowrap">${C.fmtD(t.first)}${t.last !== t.first ? `<div class="faint">to ${C.fmtD(t.last)}</div>` : ''}</td>
+        <td class="r num">${t.n}</td><td class="r num b">${fmtH(t.hours)}</td></tr>`).join('')}</tbody></table>`;
+    const entryRows = `<table><thead><tr><th>Date</th>${showPerson ? '<th>Person</th>' : ''}<th>Task</th><th>Stage</th><th>Task type</th><th>Client · Project</th><th class="r">Hours</th><th>Bill.</th><th>Flags</th></tr></thead><tbody>
+      ${ents.slice(0, lim).map(e => { const fl = S.flagMap.get(e.id) || []; const top = fl.reduce((m, a) => (SEV_ORDER[a.severity] > SEV_ORDER[m] ? a.severity : m), 'low');
+        return `<tr class="${fl.length ? 'flagged ' + top : ''}"><td class="num" style="white-space:nowrap">${C.fmtD(e.work_date)}<div class="faint small">${C.DOW[C.dow(e.work_date)].slice(0, 3)}</div></td>
+        ${showPerson ? `<td>${drillLink('employee', e.employee)}<div class="faint small">${esc([e.team, e.band].filter(Boolean).join(' · '))}</div></td>` : ''}
+        <td><div class="desc">${esc(e.description || '—')}</div>${e.task_id ? `<div class="faint small">${esc(e.task_id)}</div>` : ''}</td>
+        <td class="small">${e.stage ? esc(e.stage) : dash}</td><td class="small">${e.task_type ? esc(e.task_type) : dash}</td>
+        <td class="small">${esc(e.client || '—')}<div class="faint">${esc(e.project || '')}</div></td>
+        <td class="r num b">${fmtH(e.hours)}</td><td class="small">${e.billable === true ? 'Yes' : e.billable === false ? 'No' : ''}</td>
+        <td>${fl.length ? `<div class="flags" title="${esc(C.uniq(fl.map(a => RULE[a.rule].name)).join(', '))}">${fl.slice(0, 6).map(a => `<span class="flag ${a.severity}"></span>`).join('')}</div>` : ''}</td></tr>`; }).join('')}</tbody></table>`;
+    const count = d.tab === 'entries' ? ents.length : taskList.length;
+    $('#drawer').innerHTML = `
+      <div class="drawer-h">
+        ${S.drill.length > 1 ? `<button class="btn ghost sm" data-act="dr-back" aria-label="Back">${I.back}</button>` : ''}
+        <div style="min-width:0;flex:1"><div class="kind">Hours detail${who ? ' · ' + esc(who) : ''}</div><h1 style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.emp || 'Everyone')}</h1>
+          <div class="crumbs">${crumbs.map(([l, v]) => `<span class="chip">${esc(l)}: <b>${esc(v)}</b></span>`).join(' ') || '<span>All hours</span>'}<span class="faint"> · ${esc(S.range.from || S.range.to ? `${C.fmtD(S.range.from)} – ${C.fmtD(S.range.to)}` : 'All dates')}</span></div></div>
+        <button class="btn sm" data-act="dr-export">Export CSV</button>
+        <button class="btn ghost sm" data-act="dr-close" aria-label="Close">${I.x}</button>
+      </div>
+      <div class="drawer-b">
+        <div class="kpis">
+          <div class="card kpi"><div class="label">Hours</div><div class="value">${fmtH(hours)}</div><div class="foot">${fmtN(ents.length)} entries</div></div>
+          <div class="card kpi"><div class="label">Tasks</div><div class="value">${fmtN(taskList.length)}</div><div class="foot">${showPerson ? fmtN(people.size) + ' people' : 'distinct tasks'}</div></div>
+          <div class="card kpi"><div class="label">Person-days</div><div class="value">${fmtN(days)}</div><div class="foot">${days ? fmtH(hours / days) + 'h per day' : ''}</div></div>
+          <div class="card kpi"><div class="label">Billable</div><div class="value">${pct(hours ? bill / hours : 0)}</div><div class="foot">${fmtH(bill)}h</div></div>
+        </div>
+        <div class="seg">${[['tasks', `By task (${taskList.length})`], ['entries', `All entries (${ents.length})`]].map(([k, l]) => `<button class="${d.tab === k ? 'on' : ''}" data-act="dr-tab" data-tab="${k}">${l}</button>`).join('')}</div>
+        <div class="card"><div class="card-b table-wrap" style="padding:0">${ents.length ? (d.tab === 'entries' ? entryRows : taskTable) : '<div class="empty">No entries.</div>'}</div>
+          ${count > lim ? `<div class="pager"><span>Showing ${fmtN(lim)} of ${fmtN(count)}</span><span style="flex:1"></span><button class="btn sm" data-act="dr-more">Show more</button></div>` : ''}</div>
+      </div>`;
+    $('#drawer').classList.add('open'); $('#scrim').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
+  }
+  function cellExport() {
+    const d = S.drill[S.drill.length - 1]; if (!d || d.kind !== 'cell') return;
+    const rows = [['Date', 'Employee', 'Emp ID', 'Team', 'Department', 'Band', 'Client', 'Project', 'Stage', 'Task Type', 'Task', 'Task ID', 'Hours', 'Billable']];
+    cellEntries(d).forEach(e => rows.push([e.work_date, e.employee, e.emp_id, e.team, e.department, e.band, e.client, e.project, e.stage, e.task_type, e.description, e.task_id, e.hours, e.billable == null ? '' : e.billable ? 'Yes' : 'No']));
+    downloadCsv(`hours-detail-${(d.emp || 'everyone').replace(/[^\w-]+/g, '-').toLowerCase()}-${localToday()}.csv`, rows);
+  }
+
+  /* ---- insights: calculated ones always, Claude ones on request ---- */
+  function groupHours(list, of) {
+    const m = new Map(); list.forEach(e => { const k = of(e); m.set(k, (m.get(k) || 0) + e.hours); });
+    return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
+  }
+  function quickInsights() {
+    const E = S.fEntries; if (!E.length) return [];
+    const out = []; const total = E.reduce((t, e) => t + e.hours, 0);
+    const b = v => `<b>${esc(v)}</b>`;
+    const people = groupHours(E, e => e.employee);
+    if (people.length >= 3) out.push(['info', `${b(people[0][0])} logged the most hours (${fmtH(people[0][1])}h) and ${b(people[people.length - 1][0])} the fewest (${fmtH(people[people.length - 1][1])}h).`]);
+    const pd = new Map(); E.forEach(e => { if (!pd.has(e.employee)) pd.set(e.employee, { h: 0, d: new Set() }); const x = pd.get(e.employee); x.h += e.hours; x.d.add(e.work_date); });
+    const hi = +((S.settings.rules.daily_over || {}).max) || 10, lo = +((S.settings.rules.daily_under || {}).min) || 4;
+    const over = [], under = [];
+    pd.forEach((x, k) => { const a = x.h / x.d.size; if (a > hi) over.push(k); else if (a < lo && x.d.size >= 3) under.push(k); });
+    if (over.length) out.push(['risk', `${over.length} ${over.length > 1 ? 'people average' : 'person averages'} more than ${hi}h per working day: ${over.slice(0, 4).map(b).join(', ')}${over.length > 4 ? '…' : ''}.`]);
+    if (under.length) out.push(['risk', `${under.length} ${under.length > 1 ? 'people average' : 'person averages'} under ${lo}h per day they logged: ${under.slice(0, 4).map(b).join(', ')}${under.length > 4 ? '…' : ''}.`]);
+    const staged = E.filter(e => e.stage);
+    if (staged.length) {
+      const st = groupHours(staged, e => e.stage); const sh = staged.reduce((t, e) => t + e.hours, 0);
+      if (st.length > 1) out.push(['trend', `${b(st[0][0])} is the biggest stage with ${pct(st[0][1] / sh)} of staged hours${st[1] ? `, then ${b(st[1][0])} (${pct(st[1][1] / sh)})` : ''}.`]);
+      const none = 1 - sh / total; if (none > 0.15) out.push(['data_quality', `${pct(none)} of hours have no stage, so the stage view is incomplete.`]);
+    }
+    const cl = groupHours(E, e => e.client || 'No client');
+    if (cl.length > 1) out.push(['trend', `${b(cl[0][0])} takes ${pct(cl[0][1] / total)} of all hours across ${cl.length} clients.`]);
+    const wk = groupHours(E, e => C.weekStart(e.work_date, S.settings.weekStartDay)).sort((x, y) => x[0].localeCompare(y[0]));
+    if (wk.length >= 2) {
+      const [pw, ph] = wk[wk.length - 2], [lw, lh] = wk[wk.length - 1]; const ch = ph ? (lh - ph) / ph : 0;
+      out.push([Math.abs(ch) > 0.15 ? 'risk' : 'trend', `Week of ${C.fmtD(lw)}: ${fmtH(lh)}h, ${ch >= 0 ? 'up' : 'down'} ${pct(Math.abs(ch))} on the week of ${C.fmtD(pw)} (${fmtH(ph)}h)${lw <= localToday() && C.addDays(lw, 6) >= localToday() ? ' (this week is still in progress)' : ''}.`]);
+    }
+    const bill = E.filter(e => e.billable).reduce((t, e) => t + e.hours, 0);
+    if (E.some(e => e.billable != null)) out.push(['info', `${pct(bill / total)} of hours are billable (${fmtH(bill)} of ${fmtH(total)}h).`]);
+    return out;
+  }
+  const KIND = { risk: 'Risk', trend: 'Trend', opportunity: 'Opportunity', data_quality: 'Data quality', info: 'Note' };
+  const aiKey = () => JSON.stringify([S.range, FKEYS.map(k => S.f[k] || ''), S.entries.length]);
+  function insightsCard() {
+    const q = quickInsights(); const ai = S.ai; const stale = ai.key && ai.key !== aiKey();
+    const r = ai.res && ai.res.result;
+    let aiBody;
+    if (ai.loading) aiBody = `<div class="muted small ai-wait"><span class="spinner"></span> Claude is reading the summary… this usually takes 15–60 seconds.</div>`;
+    else if (ai.err) aiBody = `<div class="err">${esc(ai.err)}</div>${ai.setup ? `<div class="small muted" style="margin-top:8px">AI insights need the <code>tt-insights</code> Supabase Edge Function. One-time setup (see README): <code>supabase secrets set ANTHROPIC_API_KEY=…</code> then <code>supabase functions deploy tt-insights --no-verify-jwt</code>.</div>` : ''}`;
+    else if (r) aiBody = `${stale ? '<div class="small warn-note">These were generated for different filters or dates. Click Regenerate to update them.</div>' : ''}
+        <p class="ai-sum">${esc(r.summary)}</p>
+        <ul class="ins-list">${(r.insights || []).map(x => `<li><span class="kind k-${esc(x.kind)}">${esc(KIND[x.kind] || x.kind)}</span><div><b>${esc(x.title)}</b><div class="muted">${esc(x.detail)}</div></div></li>`).join('')}</ul>
+        ${(r.recommendations || []).length ? `<div class="ins-h" style="margin-top:12px">Recommendations</div><ol class="ai-rec">${r.recommendations.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+        <div class="faint small" style="margin-top:8px">Generated by ${esc(ai.res.model || 'Claude')} · ${esc(new Date(ai.res.generated_at).toLocaleString())} · AI can make mistakes, so check the numbers in the table.</div>`;
+    else aiBody = `<div class="muted small">Claude reads a summary of the hours for the current filters and dates (totals per person, client, stage, task type, department, band and week, plus the 30 largest tasks) and points out risks, trends and next steps. No individual entries are sent.</div>`;
+    return `<div class="card" id="ins-card"><div class="card-h"><h2>Insights</h2><span class="sub">for the current filters and dates</span>
+        <div class="right"><button class="btn primary sm" data-act="ai-run" ${ai.loading || !S.fEntries.length ? 'disabled' : ''}>${I.spark} ${r ? 'Regenerate AI insights' : 'Generate AI insights'}</button></div></div>
+      <div class="card-b ins">
+        <div><div class="ins-h">At a glance <span class="faint small">calculated</span></div>
+          <ul class="ins-list">${q.map(([k, t]) => `<li><span class="kind k-${k}">${KIND[k]}</span><div>${t}</div></li>`).join('') || '<li class="faint">No data for these filters.</li>'}</ul></div>
+        <div class="ai-col"><div class="ins-h">${I.spark} AI insights <span class="faint small">Claude</span></div>${aiBody}</div>
+      </div></div>`;
+  }
+  function refreshInsights() { const el = $('#ins-card'); if (el && S.route === 'hours') el.outerHTML = insightsCard(); }
+  function aiSummary() {
+    const E = S.fEntries; const r1 = v => Math.round(v * 10) / 10;
+    const obj = (pairs, cap) => Object.fromEntries(pairs.slice(0, cap || 40).map(([k, v]) => [k, r1(v)]));
+    const total = E.reduce((t, e) => t + e.hours, 0);
+    const per = new Map();
+    E.forEach(e => {
+      if (!per.has(e.employee)) per.set(e.employee, { e, list: [], days: new Set() });
+      const p = per.get(e.employee); p.list.push(e); p.days.add(e.work_date);
+    });
+    const by_person = Array.from(per.entries()).map(([name, p]) => {
+      const h = p.list.reduce((t, e) => t + e.hours, 0);
+      return { name, team: p.e.team, department: p.e.department, band: p.e.band, hours: r1(h), days_logged: p.days.size, avg_per_day: r1(h / p.days.size),
+        by_stage: obj(groupHours(p.list, FDIM.stage.of), 8), by_client: obj(groupHours(p.list, FDIM.client.of), 8), by_task_type: obj(groupHours(p.list, FDIM.task_type.of), 8) };
+    }).sort((a, b) => b.hours - a.hours).slice(0, 80);
+    const tasks = new Map();
+    E.forEach(e => {
+      const k = [e.description, e.stage, e.client].join('|');
+      if (!tasks.has(k)) tasks.set(k, { task: e.description || '(no description)', stage: e.stage, task_type: e.task_type, client: e.client, project: e.project, hours: 0, people: new Set() });
+      const t = tasks.get(k); t.hours += e.hours; t.people.add(e.employee);
+    });
+    const top_tasks = Array.from(tasks.values()).sort((a, b) => b.hours - a.hours).slice(0, 30).map(t => Object.assign({}, t, { hours: r1(t.hours), people: Array.from(t.people).slice(0, 10) }));
+    const la = live(S.fAnoms); const byRule = {};
+    la.forEach(a => { const n = RULE[a.rule].name; byRule[n] = (byRule[n] || 0) + 1; });
+    const dates = E.map(e => e.work_date).sort();
+    const filters = {}; FKEYS.forEach(k => { if (S.f[k]) filters[k] = S.f[k]; });
+    return {
+      today: localToday(), range: { from: S.range.from || dates[0], to: S.range.to || dates[dates.length - 1] }, filters,
+      limits: { max_hours_per_day: +S.settings.rules.daily_over.max, min_hours_per_day: +S.settings.rules.daily_under.min, week_starts: C.DOW[S.settings.weekStartDay] },
+      totals: { hours: r1(total), entries: E.length, people: per.size, billable_share: total ? r1(E.filter(e => e.billable).reduce((t, e) => t + e.hours, 0) / total * 100) + '%' : null },
+      by_week: obj(groupHours(E, e => C.weekStart(e.work_date, S.settings.weekStartDay)).sort((x, y) => x[0].localeCompare(y[0])), 60),
+      by_client: obj(groupHours(E, FDIM.client.of)), by_stage: obj(groupHours(E, FDIM.stage.of)), by_task_type: obj(groupHours(E, FDIM.task_type.of)),
+      by_department: obj(groupHours(E, FDIM.department.of)), by_band: obj(groupHours(E, FDIM.band.of)), by_person, top_tasks,
+      anomalies: { open: la.filter(a => a.status === 'open').length, high: la.filter(a => a.severity === 'high').length, by_type: byRule },
+    };
+  }
+  async function runAI() {
+    const cfg = window.APP_CONFIG || {};
+    const key = aiKey();
+    if (!window.supabase || !cfg.SUPABASE_URL) { S.ai = { key, err: 'Supabase is not configured, so AI insights are unavailable.', setup: false }; refreshInsights(); return; }
+    const sb = (S.store && S.store.sb) || (S.aiSb = S.aiSb || window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } }));
+    S.ai = { key, loading: true }; refreshInsights();
+    try {
+      const { data, error } = await sb.functions.invoke('tt-insights', { body: { summary: aiSummary() } });
+      if (error) {
+        const status = error.context && error.context.status;
+        let msg = error.message;
+        try { const body = await error.context.json(); if (body && (body.error || body.message)) msg = body.error || body.message; } catch (e) { /* not JSON */ }
+        const notThere = status === 404 || /failed to send|not found/i.test(msg);
+        S.ai = { key, err: notThere ? 'The AI insights function is not deployed yet, or could not be reached.' : msg, setup: notThere };
+      } else if (!data || !data.result) S.ai = { key, err: 'The AI insights function returned an unexpected response.', setup: false };
+      else S.ai = { key, res: data };
+    } catch (e) { S.ai = { key, err: e.message, setup: true }; }
+    refreshInsights();
   }
 
   /* ---------------- Upload ---------------- */
@@ -780,7 +1004,7 @@
   async function commitImport(p, meta, onProgress) {
     const dates = p.newRows.map(e => e.work_date).sort();
     const uploadId = await S.store.createUpload(Object.assign({ total_rows: p.total, invalid_rows: p.invalid.length, inserted_rows: 0, duplicate_rows: p.existing, date_from: dates[0] || null, date_to: dates[dates.length - 1] || null }, meta));
-    const rows = p.newRows.map(e => ({ row_hash: e.row_hash, upload_id: uploadId, employee: e.employee, emp_id: e.emp_id, team: e.team, client: e.client, project: e.project, task_type: e.task_type, stage: e.stage, task_id: e.task_id, description: e.description, work_date: e.work_date, hours: e.hours, billable: e.billable }));
+    const rows = p.newRows.map(e => ({ row_hash: e.row_hash, upload_id: uploadId, employee: e.employee, emp_id: e.emp_id, team: e.team, client: e.client, project: e.project, task_type: e.task_type, stage: e.stage, department: e.department, band: e.band, task_id: e.task_id, description: e.description, work_date: e.work_date, hours: e.hours, billable: e.billable }));
     const inserted = await S.store.insertEntries(rows, onProgress);
     await S.store.updateUpload(uploadId, { inserted_rows: inserted, duplicate_rows: p.existing + (rows.length - inserted) });
     return { inserted, skipped: p.existing + (rows.length - inserted) };
@@ -857,7 +1081,7 @@
         const d = S.drill[S.drill.length - 1]; S.f[d.lens] = d.val; lsSet('tt_filters', S.f); S.ex.page = 1; closeDrill();
         if (location.hash === '#/timesheets') render(); else location.hash = '#/timesheets'; break;
       }
-      case 'clear-filters': S.f = { preset: 'all', from: '', to: '', team: '', client: '', project: '', employee: '' }; lsSet('tt_filters', S.f); render(); break;
+      case 'clear-filters': S.f = emptyFilters(); lsSet('tt_filters', S.f); render(); break;
       case 'lens': S.an.lens = t.dataset.lens; S.an.sort = 'score'; S.an.dir = -1; render(); break;
       case 'lens-go': S.an.lens = t.dataset.lens; location.hash = '#/anomalies'; break;
       case 'go-anoms': S.an.sev = t.dataset.sev || ''; S.an.rule = t.dataset.group === 'dup' ? 'dup' : ''; S.an.status = 'open'; if (location.hash === '#/anomalies') render(); else location.hash = '#/anomalies'; break;
@@ -876,6 +1100,9 @@
       case 'hv-sort': if (S.hv.sort === key) S.hv.dir *= -1; else { S.hv.sort = key; S.hv.dir = key === 'name' ? 1 : -1; } render(); break;
       case 'hv-toggle': if (S.hv.open.has(key)) S.hv.open.delete(key); else S.hv.open.add(key); render(); break;
       case 'hv-all': { const names = hvData().rows.map(p => p.name); S.hv.open = names.every(n => S.hv.open.has(n)) ? new Set() : new Set(names); render(); break; }
+      case 'hv-cell': openCell({ emp: t.dataset.emp, col: t.dataset.col, row: t.dataset.row }); break;
+      case 'dr-export': cellExport(); break;
+      case 'ai-run': runAI(); break;
       case 'hv-export': hvExport(); break;
       case 'do-import': doImport(); break;
       case 'up-cancel': S.up = null; render(); break;
@@ -917,6 +1144,7 @@
       if (t.dataset.f === 'preset' && t.value === 'custom') { const r = rangeFor({ preset: 'all' }); const ds = S.entries.map(e => e.work_date).sort(); S.f.from = S.f.from || ds[0] || ''; S.f.to = S.f.to || ds[ds.length - 1] || r.to; }
       lsSet('tt_filters', S.f); S.ex.page = 1; S.an.shown = 40; render(); return;
     }
+    if (t.dataset.hv === 'rows') { S.hv.rows = t.value; lsSet('tt_hv_rows', t.value); render(); return; }
     if (t.dataset.an) { S.an[t.dataset.an] = t.value; S.an.shown = 40; render(); return; }
     if (t.dataset.ex) { S.ex[t.dataset.ex] = t.type === 'checkbox' ? t.checked : t.value; S.ex.page = 1; refreshEx(); return; }
     if (t.dataset.up) {

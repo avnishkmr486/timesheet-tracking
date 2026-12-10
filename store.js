@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
   const CHUNK = 500;
+  const OPTIONAL = ['stage', 'department', 'band'];
 
   function SupabaseStore(url, key) {
     const sb = root.supabase.createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -20,16 +21,21 @@
         return { ok: true };
       },
 
-      // false until tt_entries has a stage column (see supabase/schema.sql); the app keeps working without it
-      hasStage: true,
+      sb,
+      // Columns added after the first release. Any the database doesn't have yet are skipped
+      // (see supabase/schema.sql), so the app keeps working until the ALTER TABLE lines are run.
+      missing: new Set(),
       async loadEntries(onProgress) {
         const all = []; const page = 1000;
-        const cols = () => 'id,row_hash,upload_id,employee,emp_id,team,client,project,task_type,' + (this.hasStage ? 'stage,' : '') + 'task_id,description,work_date,hours,billable';
+        const cols = () => ['id', 'row_hash', 'upload_id', 'employee', 'emp_id', 'team', 'client', 'project', 'task_type', 'task_id', 'description', 'work_date', 'hours', 'billable']
+          .concat(OPTIONAL.filter(c => !this.missing.has(c))).join(',');
         for (let from = 0; ; from += page) {
-          let res = await sb.from('tt_entries').select(cols()).order('id', { ascending: true }).range(from, from + page - 1);
-          if (res.error && this.hasStage && /stage/i.test(res.error.message || '')) {
-            this.hasStage = false;
+          let res;
+          for (let tries = 0; tries <= OPTIONAL.length; tries++) {
             res = await sb.from('tt_entries').select(cols()).order('id', { ascending: true }).range(from, from + page - 1);
+            const miss = res.error && OPTIONAL.find(c => !this.missing.has(c) && new RegExp('\\b' + c + '\\b').test(res.error.message || ''));
+            if (!miss) break;
+            this.missing.add(miss);
           }
           const rows = must(res);
           rows.forEach(r => { r.hours = Number(r.hours); });
@@ -53,7 +59,7 @@
       },
       async insertEntries(rows, onProgress) {
         let inserted = 0;
-        if (!this.hasStage) rows = rows.map(r => { const c = Object.assign({}, r); delete c.stage; return c; });
+        if (this.missing.size) rows = rows.map(r => { const c = Object.assign({}, r); this.missing.forEach(k => delete c[k]); return c; });
         for (let i = 0; i < rows.length; i += CHUNK) {
           const got = must(await sb.from('tt_entries')
             .upsert(rows.slice(i, i + CHUNK), { onConflict: 'row_hash', ignoreDuplicates: true }).select('id'));
@@ -104,7 +110,7 @@
     const uid = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     return {
       mode: 'demo',
-      hasStage: true,
+      missing: new Set(),
       async check() { return { ok: true }; },
       async loadEntries() { return db.entries.map(e => Object.assign({}, e)); },
       async existingHashes(h) { const s = new Set(db.entries.map(e => e.row_hash)); return new Set(h.filter(x => s.has(x))); },

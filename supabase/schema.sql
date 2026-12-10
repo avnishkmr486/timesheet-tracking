@@ -39,8 +39,10 @@ create table if not exists public.tt_entries (
   billable    boolean,
   created_at  timestamptz not null default now()
 );
--- Stage (e.g. Design, Development, QA). Added later: safe to run on an existing database.
-alter table public.tt_entries add column if not exists stage text;
+-- Added later: safe to run on an existing database.
+alter table public.tt_entries add column if not exists stage text;       -- e.g. Design, Development, Testing
+alter table public.tt_entries add column if not exists department text;  -- e.g. Engineering, Quality
+alter table public.tt_entries add column if not exists band text;        -- employee band / grade
 create index if not exists tt_entries_date_idx     on public.tt_entries (work_date);
 create index if not exists tt_entries_employee_idx on public.tt_entries (employee);
 create index if not exists tt_entries_upload_idx   on public.tt_entries (upload_id);
@@ -84,3 +86,16 @@ end $$;
 grant select, insert, update, delete on
   public.tt_uploads, public.tt_entries, public.tt_settings, public.tt_anomaly_reviews
   to anon, authenticated;
+
+-- 7. AI insights usage log -------------------------------------------------
+-- Written only by the tt-insights Edge Function (service role), to cap calls per day.
+-- Row level security is on with no policies, so the publishable key can't read or write it.
+create table if not exists public.tt_ai_usage (
+  id            bigint generated always as identity primary key,
+  created_at    timestamptz not null default now(),
+  input_tokens  integer,
+  output_tokens integer,
+  model         text
+);
+alter table public.tt_ai_usage enable row level security;
+revoke all on public.tt_ai_usage from anon, authenticated;
