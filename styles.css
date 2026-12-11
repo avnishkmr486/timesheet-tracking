@@ -4,6 +4,7 @@
   --accent: #3b5bdb; --accent-2: #e8edfd; --accent-text: #ffffff;
   --high: #d6336c; --high-bg: #fde8ef; --med: #e8590c; --med-bg: #fff0e6; --low: #5c7cfa; --low-bg: #edf1ff;
   --ok: #2b8a3e; --ok-bg: #e6f6ea;
+  --rag-red: #ffe3e3; --rag-red-t: #b02a2a; --rag-amber: #fff3bf; --rag-amber-t: #7a5600; --rag-green: #d3f9d8; --rag-green-t: #22703a;
   --heat-0: #f1f3f6; --heat-1: #d3e0fb; --heat-2: #a5c0f5; --heat-3: #6b93ea; --heat-4: #3b5bdb;
   --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
   --shadow-lg: 0 12px 32px rgba(16,24,40,.16);
@@ -17,6 +18,7 @@
     --accent: #7c95ff; --accent-2: #232b4a; --accent-text: #0f1115;
     --high: #ff6b9a; --high-bg: #3a1b27; --med: #ff9b5c; --med-bg: #3a2618; --low: #91a7ff; --low-bg: #222a45;
     --ok: #69db7c; --ok-bg: #1b3122;
+    --rag-red: #4c1d22; --rag-red-t: #ffb3b3; --rag-amber: #4a3c10; --rag-amber-t: #ffe28a; --rag-green: #1c3d25; --rag-green-t: #9be8a8;
     --heat-0: #1f232c; --heat-1: #24305a; --heat-2: #2f4486; --heat-3: #4d68c9; --heat-4: #7c95ff;
     --shadow: 0 1px 2px rgba(0,0,0,.4); --shadow-lg: 0 12px 32px rgba(0,0,0,.5);
     color-scheme: dark;
@@ -28,6 +30,7 @@
   --accent: #7c95ff; --accent-2: #232b4a; --accent-text: #0f1115;
   --high: #ff6b9a; --high-bg: #3a1b27; --med: #ff9b5c; --med-bg: #3a2618; --low: #91a7ff; --low-bg: #222a45;
   --ok: #69db7c; --ok-bg: #1b3122;
+  --rag-red: #4c1d22; --rag-red-t: #ffb3b3; --rag-amber: #4a3c10; --rag-amber-t: #ffe28a; --rag-green: #1c3d25; --rag-green-t: #9be8a8;
   --heat-0: #1f232c; --heat-1: #24305a; --heat-2: #2f4486; --heat-3: #4d68c9; --heat-4: #7c95ff;
   --shadow: 0 1px 2px rgba(0,0,0,.4); --shadow-lg: 0 12px 32px rgba(0,0,0,.5);
   color-scheme: dark;
@@ -302,3 +305,14 @@ pre { background: var(--surface-2); padding: 10px 12px; border-radius: 8px; over
 .ai-wait { display: flex; gap: 8px; align-items: center; }
 .ai-wait .spinner { width: 14px; height: 14px; border-width: 2px; }
 .warn-note { background: var(--med-bg); color: var(--med); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+
+/* Daily hours grid: decimal and colored views */
+.heat.m-decimal .c, .heat.m-rag .c { height: 22px; line-height: 22px; text-align: center; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text); }
+.heat.m-decimal .c.num-cell { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.heat.m-decimal .c.num-cell.a-high { box-shadow: inset 0 0 0 2px var(--high); }
+.heat.m-decimal .c.num-cell.a-medium { box-shadow: inset 0 0 0 2px var(--med); }
+.heat.m-decimal .hl-name, .heat.m-rag .hl-name { line-height: 22px; }
+.heat .c.r-red, .sw.r-red { background: var(--rag-red); color: var(--rag-red-t); }
+.heat .c.r-amber, .sw.r-amber { background: var(--rag-amber); color: var(--rag-amber-t); }
+.heat .c.r-green, .sw.r-green { background: var(--rag-green); color: var(--rag-green-t); }
+.heat.m-rag .c { font-weight: 600; }

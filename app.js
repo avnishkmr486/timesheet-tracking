@@ -41,6 +41,7 @@
     an: { lens: 'employee', sev: '', rule: '', status: 'open', sort: 'score', dir: -1, shown: 40, expanded: new Set(), note: null },
     hv: { cols: lsGet('tt_hv_cols', 'client'), rows: lsGet('tt_hv_rows', ''), sort: 'hours', dir: -1, open: new Set() },
     ai: {},
+    hm: lsGet('tt_hm_mode', 'shade'), // daily hours grid: shade | decimal | rag
     ex: { q: '', flagged: false, rule: '', sort: 'work_date', dir: -1, page: 1, size: 50 },
     up: null, draft: null, drill: [], charts: {}, cache: {},
   };
@@ -311,10 +312,11 @@
         <div class="card"><div class="card-h"><h2>Anomalies by type</h2><span class="sub">click a bar to review</span></div><div class="card-b"><div class="chart-box"><canvas id="ch-rules"></canvas></div></div></div>
       </div>
       <div class="grid g3">${hot('employee')}${hot('team')}${hot('client')}</div>
-      <div class="card"><div class="card-h"><h2>Daily hours by person</h2><span class="sub">click a row or cell to drill in</span><div class="right legend">
-        <span><i class="sw" style="background:var(--heat-1)"></i>&lt;4h</span><span><i class="sw" style="background:var(--heat-2)"></i>4–7h</span><span><i class="sw" style="background:var(--heat-3)"></i>7–9h</span><span><i class="sw" style="background:var(--heat-4)"></i>9h+</span>
-        <span><i class="sw" style="box-shadow:inset 0 0 0 2px var(--high)"></i>high</span><span><i class="sw" style="box-shadow:inset 0 0 0 2px var(--med)"></i>medium</span></div></div>
-        <div class="card-b">${heatmap(S.fEntries, S.fAnoms)}</div></div>
+      <div class="card"><div class="card-h"><h2>Daily hours by person</h2><span class="sub">click a row or cell to drill in</span>
+        <div class="right"><div class="seg" role="group" aria-label="Daily hours view">${HM_MODES.map(([k, l]) => `<button data-act="hm-mode" data-key="${k}" class="${S.hm === k ? 'on' : ''}" aria-pressed="${S.hm === k}">${l}</button>`).join('')}</div></div></div>
+        <div class="card-b"><div class="legend" style="margin-bottom:10px">${hmLegend()}
+        <span><i class="sw" style="box-shadow:inset 0 0 0 2px var(--high)"></i>high anomaly</span><span><i class="sw" style="box-shadow:inset 0 0 0 2px var(--med)"></i>medium</span></div>
+        ${heatmap(S.fEntries, S.fAnoms)}</div></div>
       <div class="grid g2">
         <div class="card"><div class="card-h"><h2>Hours by client</h2></div><div class="card-b"><div class="chart-box sm"><canvas id="ch-client"></canvas></div></div></div>
         <div class="card"><div class="card-h"><h2>Latest high-severity anomalies</h2><div class="right"><button class="btn ghost sm" data-act="go-anoms" data-sev="high">Review all</button></div></div>
@@ -322,8 +324,18 @@
       </div>`;
   }
 
+  const HM_MODES = [['shade', 'Shaded'], ['decimal', 'Decimal'], ['rag', 'Colored']];
+  // Colored view: under 6h red, 6 to 8h yellow, over 8h green
+  const ragClass = v => (v < 6 ? 'r-red' : v <= 8 ? 'r-amber' : 'r-green');
+  const fmtDec = v => String(Math.round(v * 100) / 100);
+  function hmLegend() {
+    if (S.hm === 'rag') return '<span><i class="sw r-red"></i>under 6h</span><span><i class="sw r-amber"></i>6–8h</span><span><i class="sw r-green"></i>over 8h</span><span><i class="sw" style="background:var(--heat-0)"></i>no entries</span>';
+    if (S.hm === 'decimal') return '<span class="faint">Total hours logged per day, in decimal hours (7.5 = 7h 30m)</span>';
+    return '<span><i class="sw" style="background:var(--heat-1)"></i>&lt;4h</span><span><i class="sw" style="background:var(--heat-2)"></i>4–7h</span><span><i class="sw" style="background:var(--heat-3)"></i>7–9h</span><span><i class="sw" style="background:var(--heat-4)"></i>9h+</span>';
+  }
   function heatmap(entries, anoms, opts) {
     opts = opts || {};
+    const mode = opts.mode || S.hm;
     if (!entries.length) return '<div class="faint small">No entries.</div>';
     const t = localToday();
     let maxD = entries.reduce((m, e) => (e.work_date > m && e.work_date <= t ? e.work_date : m), '');
@@ -342,15 +354,16 @@
     const people = C.uniq(entries.filter(e => e.work_date >= start).map(e => e.employee)).sort((a, b) => a.localeCompare(b));
     const cap = opts.cap || 40; const shown = people.slice(0, cap);
     const work = new Set(S.settings.workDays);
-    const cols = `grid-template-columns: ${opts.noNames ? '' : '150px '}repeat(${days.length}, minmax(16px, 1fr))`;
-    let h = `<div class="heat" style="${cols}">${opts.noNames ? '' : '<div></div>'}`;
+    const cols = `grid-template-columns: ${opts.noNames ? '' : '150px '}repeat(${days.length}, minmax(${mode === 'shade' ? 16 : 32}px, 1fr))`;
+    let h = `<div class="heat m-${mode}" style="${cols}">${opts.noNames ? '' : '<div></div>'}`;
     days.forEach(d => { const dd = +d.slice(8); h += `<div class="hd ${work.has(C.dow(d)) ? '' : 'we'}" title="${C.fmtD(d)}">${C.DOW[C.dow(d)][0]}<br>${dd}</div>`; });
     shown.forEach(p => {
       if (!opts.noNames) h += `<div class="hl-name" data-act="drill" data-lens="employee" data-val="${esc(p)}" title="${esc(p)}">${esc(p)}</div>`;
       days.forEach(d => {
         const k = p + '|' + d; const v = tot.get(k) || 0; const s = sev.get(k);
-        const cls = v === 0 ? '' : v < 4 ? 'v1' : v < 7 ? 'v2' : v < 9 ? 'v3' : 'v4';
-        h += `<div class="c ${cls} ${s ? 'a-' + s : ''}" data-act="drill" data-lens="employee" data-val="${esc(p)}" title="${esc(p)} · ${C.fmtD(d)} · ${fmtH(v)}h${s ? ' · ' + s + ' anomaly' : ''}"></div>`;
+        const cls = v === 0 ? '' : mode === 'rag' ? ragClass(v) : mode === 'decimal' ? 'num-cell' : v < 4 ? 'v1' : v < 7 ? 'v2' : v < 9 ? 'v3' : 'v4';
+        const txt = mode !== 'shade' && v ? fmtDec(v) : '';
+        h += `<div class="c ${cls} ${s ? 'a-' + s : ''}" data-act="drill" data-lens="employee" data-val="${esc(p)}" title="${esc(p)} · ${C.fmtD(d)} · ${fmtDec(v)}h${s ? ' · ' + s + ' anomaly' : ''}">${txt}</div>`;
       });
     });
     h += '</div>';
@@ -1103,6 +1116,7 @@
       case 'hv-cell': openCell({ emp: t.dataset.emp, col: t.dataset.col, row: t.dataset.row }); break;
       case 'dr-export': cellExport(); break;
       case 'ai-run': runAI(); break;
+      case 'hm-mode': S.hm = key; lsSet('tt_hm_mode', key); render(); break;
       case 'hv-export': hvExport(); break;
       case 'do-import': doImport(); break;
       case 'up-cancel': S.up = null; render(); break;
