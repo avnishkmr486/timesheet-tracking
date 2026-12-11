@@ -81,7 +81,7 @@ You can turn each rule on or off, set its severity (high, medium or low) and adj
 | | Cloned across people: 3 or more people log the identical entry on the same day | medium |
 | Hours | Daily total above 10h / under 4h on a working day | high / low |
 | | Weekly total above 50h / under 35h | medium / low |
-| | Single entry over 8h | medium |
+| | Single entry over 9h | medium |
 | | Unusual day for this person: 2.5 standard deviations from their own average | medium |
 | Coverage | Missing working day (off by default), weekend entries, future-dated entries | low / low / high |
 | Quality | Vague description (too short or generic words), missing client or project | low |
